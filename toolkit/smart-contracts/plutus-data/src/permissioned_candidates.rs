@@ -14,6 +14,8 @@ pub enum PermissionedCandidateDatums {
 	V0(Vec<PermissionedCandidateDatumV0>),
 	/// Schema with generic set of keys
 	V1(Vec<PermissionedCandidateDatumV1>),
+	/// Schema with generic set of keys
+	V2(Vec<PermissionedCandidateDatumV2>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +47,24 @@ pub struct PermissionedCandidateDatumV1 {
 	pub keys: CandidateKeys,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+/// Datum representing a permissioned candidate with arbitrary set of keys
+pub struct PermissionedCandidateDatumV2 {
+	/// Partner Chains key identifier and bytes
+	pub partner_chains_key: SidechainPublicKey,
+	/// Represents arbitrary set of keys with 4 character identifier
+	pub keys: CandidateKeys,
+}
+
+impl From<PermissionedCandidateDatumV2> for PermissionedCandidateData {
+	fn from(value: PermissionedCandidateDatumV2) -> Self {
+		let PermissionedCandidateDatumV2 { partner_chains_key, keys } = value;
+		PermissionedCandidateData { sidechain_public_key: partner_chains_key, keys }
+	}
+}
+
+
+
 impl TryFrom<PlutusData> for PermissionedCandidateDatums {
 	type Error = DataDecodingError;
 	fn try_from(datum: PlutusData) -> DecodingResult<Self> {
@@ -69,6 +89,7 @@ impl From<PermissionedCandidateDatums> for Vec<PermissionedCandidateData> {
 		match value {
 			PermissionedCandidateDatums::V0(v) => v.into_iter().map(|d| d.into()).collect(),
 			PermissionedCandidateDatums::V1(v) => v.into_iter().map(|d| d.into()).collect(),
+			PermissionedCandidateDatums::V2(v) => v.into_iter().map(|d| d.into()).collect(),
 		}
 	}
 }
@@ -188,6 +209,19 @@ impl PermissionedCandidateDatums {
 			.ok_or("Expected [[ByteString, ByteString], [[ByteString, ByteString], ... ]]")?;
 		Ok(Self::V1(permissioned_candidates))
 	}
+
+	fn decode_v2_appendix(data: &PlutusData) -> Result<Self, String> {
+		let permissioned_candidates = data
+			.as_list()
+			.and_then(|list_datums| {
+				list_datums
+					.into_iter()
+					.map(decode_v1_candidate_datum)
+					.collect::<Option<Vec<PermissionedCandidateDatumV1>>>()
+			})
+			.ok_or("Expected [[ByteString, ByteString], [[ByteString, ByteString], ... ]]")?;
+		Ok(Self::V1(permissioned_candidates))
+	}
 }
 
 impl VersionedDatumWithLegacy for PermissionedCandidateDatums {
@@ -219,6 +253,8 @@ impl VersionedDatumWithLegacy for PermissionedCandidateDatums {
 				.map_err(|msg| format!("Cannot parse appendix: {msg}")),
 			1 => PermissionedCandidateDatums::decode_v1_appendix(appendix)
 				.map_err(|msg| format!("Cannot parse appendix: {msg}")),
+			2 => PermissionedCandidateDatums::decode_v2_appendix(appendix)
+				.map_err(|msg| format!("Cannot parse appendix: {msg}")),
 			_ => Err(format!("Unknown version: {version}")),
 		}
 	}
@@ -246,6 +282,14 @@ fn decode_v1_candidate_datum(datum: &PlutusData) -> Option<PermissionedCandidate
 	let partner_chains_key = SidechainPublicKey(outer_list.get(0).as_bytes()?);
 	let keys = decode_candidate_keys(&outer_list.get(1))?;
 	Some(PermissionedCandidateDatumV1 { partner_chains_key, keys })
+}
+
+fn decode_v2_candidate_datum(datum: &PlutusData) -> Option<PermissionedCandidateDatumV2> {
+	// The first element has Partner Chains key, second contains all other keys
+	let outer_list = datum.as_list().filter(|l| l.len() == 2)?;
+	let partner_chains_key = SidechainPublicKey(outer_list.get(0).as_bytes()?);
+	let keys = decode_candidate_keys(&outer_list.get(1))?;
+	Some(PermissionedCandidateDatumV2 { partner_chains_key, keys })
 }
 
 #[cfg(test)]

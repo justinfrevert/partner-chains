@@ -100,11 +100,26 @@ impl<T: VersionedDatumWithLegacy> VersionedDatum for T {
 fn plutus_data_version_and_payload(data: &PlutusData) -> Option<VersionedGenericDatum> {
 	let fields = data.as_list().filter(|outer_list| outer_list.len() == 3)?;
 
-	Some(VersionedGenericDatum {
-		datum: fields.get(0),
-		appendix: fields.get(1),
-		version: fields.get(2).as_u64()?,
-	})
+	if fields.len() == 4 {
+		let datum = fields.get(0);
+		let appendix = fields.get(2);
+		let version = fields.get(3).as_u64()?;
+		Some(VersionedGenericDatum {
+			datum,
+			appendix,
+			version
+		})
+	} else if fields.len() == 3 {
+		Some(VersionedGenericDatum {
+			datum: fields.get(0),
+			appendix: fields.get(1),
+			version: fields.get(2).as_u64()?,
+		})
+	} else {
+		// return error or handle somehow
+		log::error!("Missing datum info");
+		None
+	}
 }
 
 fn decoding_error_and_log(data: &PlutusData, to: &str, msg: &str) -> DataDecodingError {
